@@ -42,9 +42,10 @@ class CameraPanel(QWidget):
     detection_requested = Signal(float, int)
     confirmation_reset = Signal()
 
-    def __init__(self, slot_index: int, preview_size, cameras, parent=None):
+    def __init__(self, slot_index: int, cameras, parent=None, *, fixed_camera=False):
         super().__init__(parent)
         self.slot_index = slot_index
+        self._fixed_camera = fixed_camera
         self.roi = getattr(config, "DEFAULT_ROI", None)
         self._display_roi = None
         self._generation = 0
@@ -68,6 +69,7 @@ class CameraPanel(QWidget):
         camera_row = QHBoxLayout()
         camera_row.addWidget(QLabel(self.tr("Camera:")))
         self.camera_combo = QComboBox()
+        self.camera_combo.setEnabled(not fixed_camera)
         self.camera_combo.activated.connect(self._on_camera_selected)
         self.settings_button = QPushButton(self.tr("Settings..."))
         self.settings_button.clicked.connect(self._on_settings)
@@ -77,7 +79,6 @@ class CameraPanel(QWidget):
         column.addLayout(camera_row)
 
         self.video = VideoView()
-        self.video.setMaximumSize(*preview_size)
         self.video.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self.video.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.video.setStyleSheet(
@@ -88,23 +89,26 @@ class CameraPanel(QWidget):
         self.video.set_selection_enabled(True)
         column.addWidget(self.video, stretch=1)
 
-        transparent_bg = "background: transparent;"
-        mono = "font-family: monospace; font-size: 14px; " + transparent_bg
-        
+        metrics_row = QHBoxLayout()
+        metrics_row.setSpacing(6)
         self.status_label = QLabel()
-        self.status_label.setStyleSheet("font-family: monospace; font-size: 14px; font-weight: bold; " + transparent_bg)
         self.reference_label = QLabel()
-        self.reference_label.setStyleSheet(mono)
         self.change_label = QLabel()
-        self.change_label.setStyleSheet(mono)
         self.last_check_label = QLabel()
-        self.last_check_label.setStyleSheet(mono)
         self.trigger_label = QLabel()
-        self.trigger_label.setStyleSheet(mono)
 
         for label in (self.status_label, self.reference_label, self.change_label,
                       self.last_check_label, self.trigger_label):
-            column.addWidget(label)
+            label.setObjectName("cameraMetric")
+            label.setWordWrap(True)
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+            label.setMargin(8)
+            policy = QSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            policy.setHeightForWidth(True)
+            label.setSizePolicy(policy)
+            metrics_row.addWidget(label, stretch=1)
+        column.addLayout(metrics_row)
 
         buttons_row = QHBoxLayout()
         self.reset_roi_button = QPushButton(self.tr("Reset zone"))
@@ -128,6 +132,12 @@ class CameraPanel(QWidget):
     def _fill_combo(self, cameras):
         current = self.camera_combo.currentData()
         self.camera_combo.clear()
+        if self._fixed_camera:
+            source = cameras[self.slot_index]
+            self.camera_combo.addItem(f"Camera {self.slot_index + 1}", userData=source)
+            self.camera_combo.setToolTip(source or "")
+            self.settings_button.setEnabled(source is not None)
+            return
         for index in cameras:
             self.camera_combo.addItem(f"Camera {index}", userData=index)
         wanted = current
@@ -138,6 +148,10 @@ class CameraPanel(QWidget):
         self.settings_button.setEnabled(self.camera_combo.currentData() is not None)
 
     def reload_cameras(self, cameras):
+        if (self._fixed_camera and self._capture_thread is not None
+                and cameras[self.slot_index] == self.camera_combo.currentData()
+                and self._capture_thread.isRunning()):
+            return True
         self.stop_capture()
         self._fill_combo(cameras)
         if self.camera_combo.currentData() is None:
@@ -148,7 +162,8 @@ class CameraPanel(QWidget):
 
     def _on_camera_selected(self):
         self.stop_capture()
-        self.roi = getattr(config, "DEFAULT_ROI", None)
+        if not self._fixed_camera:
+            self.roi = getattr(config, "DEFAULT_ROI", None)
         self._display_roi = None
         self.reference_label.setText(self.tr("Reference: NOT SET"))
         self.trigger_label.setText(self.tr("Trigger: -"))
@@ -270,12 +285,12 @@ class CameraPanel(QWidget):
         }
         text, color = texts[status]
         self.trigger_label.setText(text)
-        self.trigger_label.setStyleSheet(
-            f"font-family: monospace; font-size: 14px; color: {color}; background: transparent;")
+        self.trigger_label.setStyleSheet(f"color: {color};")
 
     @Slot(object)
     def _on_capture_error(self, source):
         if source is self._capture_thread:
+            self._capture_thread = None
             self._configure_processor(None)
             self._on_camera_error()
 
@@ -363,9 +378,7 @@ class CameraPanel(QWidget):
         if defect_pending:
             text = self.tr("STATUS: CHECKING DEFECT")
         self.status_label.setText(text)
-        self.status_label.setStyleSheet(
-            f"font-family: monospace; font-size: 14px; font-weight: bold; color: {color}; background: transparent;"
-        )
+        self.status_label.setStyleSheet(f"font-weight: bold; color: {color};")
         if status != self._status:
             self._status = status
             self.status_changed.emit(self.slot_index, status)

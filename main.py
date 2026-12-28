@@ -1,3 +1,4 @@
+from processing import STATUS_ALARM, STATUS_NO_REFERENCE, STATUS_NORMAL, STATUS_UNCHECKED
 import logging
 import sys
 from gpio import gpio
@@ -22,6 +23,7 @@ from camera_panel import NO_CAMERA, CameraPanel
 
 BASE_DIR = Path(__file__).parent
 
+
 def app_stylesheet() -> str:
     return f"""
     * {{
@@ -31,6 +33,12 @@ def app_stylesheet() -> str:
     QMainWindow, QWidget {{
         background-color: #f5f5f5;
         color: #202020;
+    }}
+    QLabel#cameraMetric {{
+        background-color: #ffffff;
+        border: 1px solid #dce1e7;
+        border-radius: 6px;
+        font-size: 14px;
     }}
     QPushButton {{
         min-height: {config.UI_BUTTON_MIN_HEIGHT}px;
@@ -89,9 +97,6 @@ def app_stylesheet() -> str:
     """
 
 
-
-from processing import STATUS_ALARM, STATUS_NO_REFERENCE, STATUS_NORMAL, STATUS_UNCHECKED
-
 # Предпочтительная начальная ширина панели с учётом кнопок.
 PREFERRED_PANEL_WIDTH = 380
 
@@ -100,9 +105,11 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(self.tr("Camera monitor"))
-        self._camera_count = max(1, int(getattr(config, "CAMERA_COUNT", 1)))
-        
-        # Считаем размер панели
+        self._fixed_usb_devices = camera_module.fixed_usb_devices()
+        self._camera_count = len(self._fixed_usb_devices) or max(
+            1, int(config.CAMERA_COUNT))
+
+        # Начальный размер окна до перехода в полноэкранный режим.
         preview_width = max(1, config.PREVIEW_WIDTH // self._camera_count)
         screen_size = self.screen().availableGeometry().size()
         self.resize(
@@ -117,37 +124,39 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(20, 20, 20, 20)
         layout.setSpacing(20)
 
-        cameras = camera_module.list_cameras()
+        if self._fixed_usb_devices:
+            cameras = camera_module.usb_capture_sources(
+                self._fixed_usb_devices)
+        else:
+            cameras = camera_module.list_cameras()
 
         cameras_row = QHBoxLayout()
         cameras_row.setSpacing(20)
 
         self._panels = []
         self._statuses = [NO_CAMERA] * self._camera_count
-        
-        # 1. Добавляем сами панели камер
+
         for slot in range(self._camera_count):
-            panel = CameraPanel(slot, (preview_width, config.PREVIEW_HEIGHT), cameras)
+            panel = CameraPanel(slot, cameras,
+                                fixed_camera=bool(self._fixed_usb_devices))
             panel.status_changed.connect(self._on_panel_status)
             self._panels.append(panel)
             cameras_row.addWidget(panel, stretch=1)
-            
-        # 2. Добавляем кнопку Refresh прямо СЮДА ЖЕ, прижимая её к верху
+
         self.refresh_button = QPushButton(self.tr("Refresh"))
         self.refresh_button.clicked.connect(self._on_refresh_cameras)
-        # AlignTop гарантирует, что она встанет на одну линию с ComboBox и Settings
-        cameras_row.addWidget(self.refresh_button, alignment=Qt.AlignmentFlag.AlignTop)
+        controls_column = QVBoxLayout()
+        controls_column.addWidget(self.refresh_button)
+        controls_column.addLayout(self._build_threshold_panel(), stretch=1)
+        cameras_row.addLayout(controls_column)
 
-        # Панель со слайдером (кнопки + и -)
-        cameras_row.addLayout(self._build_threshold_panel()) 
-        
         layout.addLayout(cameras_row, stretch=1)
 
         # --- ИНИЦИАЛИЗАЦИЯ GPIO ---
         self._current_status = NO_CAMERA
         self._heartbeat_state = True
         gpio.set_output("heartbeat", True)
-        
+
         self._hb_timer = QTimer(self)
         self._hb_timer.setInterval(200)
         self._hb_timer.timeout.connect(self._tick_heartbeat)
@@ -169,18 +178,21 @@ class MainWindow(QMainWindow):
                              alignment=Qt.AlignmentFlag.AlignHCenter)
         self.threshold_slider = QSlider(Qt.Orientation.Vertical)
         self.threshold_slider.setRange(1, 200)
-        self.threshold_slider.setValue(int(round(config.CHANGE_RATIO_THRESHOLD * 1000)))
+        self.threshold_slider.setValue(
+            int(round(config.CHANGE_RATIO_THRESHOLD * 1000)))
         self.threshold_slider.setTickPosition(QSlider.TickPosition.TicksRight)
         self.threshold_slider.setTickInterval(20)
         self.threshold_slider.setSingleStep(1)
         self.threshold_slider.setPageStep(10)
         self.threshold_slider.setFixedHeight(config.PREVIEW_HEIGHT)
         self.threshold_slider.valueChanged.connect(self._on_threshold_changed)
-        slider_col.addWidget(self.threshold_slider, alignment=Qt.AlignmentFlag.AlignHCenter)
+        slider_col.addWidget(self.threshold_slider,
+                             alignment=Qt.AlignmentFlag.AlignHCenter)
         self.threshold_value_label = QLabel()
         self.threshold_value_label.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         self._update_threshold_label(self.threshold_slider.value())
-        slider_col.addWidget(self.threshold_value_label, alignment=Qt.AlignmentFlag.AlignHCenter)
+        slider_col.addWidget(self.threshold_value_label,
+                             alignment=Qt.AlignmentFlag.AlignHCenter)
         return slider_col
 
     def _build_threshold_panel(self) -> QVBoxLayout:
@@ -190,7 +202,8 @@ class MainWindow(QMainWindow):
 
         title = QLabel(self.tr("Alarm %"))
         title.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-        title.setStyleSheet(f"font-size: {config.UI_HEADER_FONT_SIZE}px; font-weight: bold;")
+        title.setStyleSheet(
+            f"font-size: {config.UI_HEADER_FONT_SIZE}px; font-weight: bold;")
         col.addWidget(title)
 
         self.threshold_value_label = QLabel()
@@ -204,7 +217,8 @@ class MainWindow(QMainWindow):
         initial = int(round(config.CHANGE_RATIO_THRESHOLD * 1000))
         self.threshold_slider = QSlider(Qt.Orientation.Vertical)
         self.threshold_slider.setRange(1, 200)
-        self.threshold_slider.setValue(initial)   # до connect — не триггерит слот
+        # до connect — не триггерит слот
+        self.threshold_slider.setValue(initial)
         self.threshold_slider.setTickPosition(QSlider.TickPosition.TicksRight)
         self.threshold_slider.setTickInterval(20)
         self.threshold_slider.setSingleStep(1)
@@ -222,7 +236,8 @@ class MainWindow(QMainWindow):
         )
         col.addWidget(up_btn)
 
-        col.addWidget(self.threshold_slider, alignment=Qt.AlignmentFlag.AlignHCenter)
+        col.addWidget(self.threshold_slider,
+                      alignment=Qt.AlignmentFlag.AlignHCenter)
 
         down_btn = QPushButton("−")
         down_btn.setMinimumHeight(config.UI_BUTTON_MIN_HEIGHT)
@@ -239,6 +254,12 @@ class MainWindow(QMainWindow):
     def _on_refresh_cameras(self):
         self.refresh_button.setEnabled(False)
         try:
+            if self._fixed_usb_devices:
+                cameras = camera_module.usb_capture_sources(
+                    self._fixed_usb_devices)
+                for panel in self._panels:
+                    panel.reload_cameras(cameras)
+                return
             # list_cameras() для picamera2/mindvision переоткрывает общий
             # camera.open()/close() — живые захваты это убьёт, глушим заранее.
             for panel in self._panels:
@@ -253,7 +274,8 @@ class MainWindow(QMainWindow):
         self._statuses[slot] = status
         any_alarm = any(s == STATUS_ALARM for s in self._statuses)
         any_no_camera = any(s == NO_CAMERA for s in self._statuses)
-        any_no_reference = any(s == STATUS_NO_REFERENCE for s in self._statuses)
+        any_no_reference = any(
+            s == STATUS_NO_REFERENCE for s in self._statuses)
         any_unchecked = any(s == STATUS_UNCHECKED for s in self._statuses)
 
         if any_alarm:
@@ -267,13 +289,14 @@ class MainWindow(QMainWindow):
         else:
             self._current_status = STATUS_NORMAL
 
-        gpio.set_ready(not (any_no_camera or any_no_reference or any_unchecked))
-
+        gpio.set_ready(
+            not (any_no_camera or any_no_reference or any_unchecked))
 
     def _on_gpio_action(self, method: str):
         def _call():
             for panel in self._panels:
-                QMetaObject.invokeMethod(panel, method, Qt.ConnectionType.QueuedConnection)
+                QMetaObject.invokeMethod(
+                    panel, method, Qt.ConnectionType.QueuedConnection)
         return _call
 
     def _tick_heartbeat(self):
@@ -360,7 +383,8 @@ class MainWindow(QMainWindow):
             # Рамки изменённых областей: координаты в рабочем разрешении
             # (config.IMAGE_WIDTH/HEIGHT), масштабируем на кадр превью.
             if boxes:
-                color = (255, 51, 51) if status == STATUS_ALARM else (51, 204, 51)
+                color = (255, 51, 51) if status == STATUS_ALARM else (
+                    51, 204, 51)
                 sx = rgb.shape[1] / config.IMAGE_WIDTH
                 sy = rgb.shape[0] / config.IMAGE_HEIGHT
                 for x, y, w, h, _area in boxes:
@@ -371,17 +395,21 @@ class MainWindow(QMainWindow):
                         color,
                         2,
                     )
-            image = QImage(rgb.data, rgb.shape[1], rgb.shape[0], rgb.strides[0], QImage.Format.Format_RGB888)
+            image = QImage(
+                rgb.data, rgb.shape[1], rgb.shape[0], rgb.strides[0], QImage.Format.Format_RGB888)
             self.video_label.setPixmap(QPixmap.fromImage(image.copy()))
         except Exception:
             return
 
         self.reference_label.setText(
-            self.tr("Reference: OK") if has_reference else self.tr("Reference: NOT SET")
+            self.tr("Reference: OK") if has_reference else self.tr(
+                "Reference: NOT SET")
         )
         if has_reference:
-            self.change_label.setText(self.tr("Change: {} %").format(round(change_ratio * 100, 2)))
-            self.last_check_label.setText(self.tr("Last check: {} ms").format(round(elapsed_ms, 1)))
+            self.change_label.setText(
+                self.tr("Change: {} %").format(round(change_ratio * 100, 2)))
+            self.last_check_label.setText(
+                self.tr("Last check: {} ms").format(round(elapsed_ms, 1)))
         self.set_reference_button.setEnabled(True)
         self.detect_button.setEnabled(has_reference)
         for panel in self._panels:
@@ -424,8 +452,8 @@ def main():
         app.installTranslator(translator)
 
     window = MainWindow()
-    # window.show()
-    window.showFullScreen()
+    window.show()
+    # window.showFullScreen()
     sys.exit(app.exec())
 
 

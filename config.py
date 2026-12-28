@@ -6,11 +6,15 @@ CAMERA_INDEX = 0
 # превью, свой эталон, свои кнопки (в т.ч. Set reference для своей области).
 # Если камер меньше, чем панелей, лишние панели просто показывают
 # "Camera not available" и оживают по кнопке Refresh, когда камера появится.
-CAMERA_COUNT = 1
+CAMERA_COUNT = 2
+# Два постоянных пути V4L2 для USB-камер на Linux/OpenCV: левая, правая.
+# Непустой кортеж включает две закреплённые панели независимо от CAMERA_COUNT.
+# Используйте пути из /dev/v4l/by-id/ или /dev/v4l/by-path/ (см. README).
+USB_CAMERA_DEVICES = ()
 # auto: Picamera2 если доступна (RPi), иначе OpenCV (Windows-тесты).
 # Можно явно зафиксировать: "opencv" или "picamera2".
 CAMERA_BACKEND = "opencv"
-MV_SDK_PATH="/home/elegir/Desktop/sdk camera/demo/python_demo"
+MV_SDK_PATH = "/home/elegir/Desktop/sdk camera/demo/python_demo"
 
 # на Windows/MSMF фиксация экспозиции роняет FPS до ~1; включать на RPi (Picamera2)
 LOCK_CAMERA_PARAMS = True
@@ -108,9 +112,8 @@ CAPTURE_MAX_FPS = 60
 # Для конкретной установки можно задать свой кортеж имён.
 OPENCV_BACKENDS_PREFER = None
 
-# Предпросмотр в GUI. PREVIEW_WIDTH — суммарная ширина всех полей превью:
-# при CAMERA_COUNT = 2 делится пополам (но не ниже 380 px на панель, иначе
-# три кнопки в ряд не помещаются — см. MIN_PANEL_WIDTH в main.py).
+# Базовые размеры для расчёта начального окна. Высота также задаёт
+# максимальную высоту слайдера порога тревоги.
 PREVIEW_WIDTH = 640
 PREVIEW_HEIGHT = 480
 
@@ -129,7 +132,8 @@ DEFAULT_ROI = None
 
 # Сравнение
 PIXEL_THRESHOLD = 25          # изменение яркости пикселя ниже — шум
-MIN_AREA = 50                 # мин. площадь для полного кадра, пропорционально меньше в выбранной зоне
+# мин. площадь для полного кадра, пропорционально меньше в выбранной зоне
+MIN_AREA = 50
 CHANGE_RATIO_THRESHOLD = 0.01  # мин. доля изменившихся пикселей
 CONFIRMATION_FRAMES = 2       # сколько подряд "изменено" = подтверждённое событие
 
@@ -175,7 +179,7 @@ GPIO_ENABLED = True
 #   "ready" — активен, когда задан эталон и камера работает;
 #   можно завести произвольные роли и дёргать их из кода через gpio.set_output(role, True/False).
 GPIO_OUTPUTS = [
-    {"pin": 5,  "role": "heartbeat"},# ← мигает, пока всё ОК
+    {"pin": 5,  "role": "heartbeat"},  # ← мигает, пока всё ОК
 ]
 
 # Входные пины. Поля:
@@ -194,8 +198,6 @@ GPIO_ACTIVE_HIGH = True
 #   0  — держим уровень, пока статус ALARM;
 #   >0 — импульс на КАЖДЫЙ переход NORMAL -> ALARM (удобно для "звонка").
 GPIO_PULSE_MS = 0
-
-
 
 
 # === UI (10" FullHD touchscreen) ===

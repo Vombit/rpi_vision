@@ -1,4 +1,6 @@
 import logging
+import os
+import posixpath
 import sys
 import threading
 
@@ -59,6 +61,26 @@ def _opencv_backend_flags() -> list[int]:
     if not flags:
         flags.append(cv2.CAP_ANY)
     return flags
+
+
+def fixed_usb_devices() -> tuple[str, ...]:
+    """Возвращает назначенные панелям V4L2-устройства в порядке панелей."""
+    devices = config.USB_CAMERA_DEVICES
+    if not devices or not sys.platform.startswith("linux") or _resolve_backend() != "opencv":
+        return ()
+    if (len(devices) != 2 or not all(isinstance(path, str) and posixpath.isabs(path)
+                                    for path in devices) or devices[0] == devices[1]):
+        raise ValueError("USB_CAMERA_DEVICES must contain two distinct absolute V4L2 paths")
+    return tuple(devices)
+
+
+def usb_capture_sources(devices: tuple[str, ...]) -> tuple[str | None, ...]:
+    """Не открывает один узел V4L2 дважды, даже если у него разные ссылки."""
+    left, right = devices
+    if os.path.realpath(left) == os.path.realpath(right):
+        log.error("USB_CAMERA_DEVICES paths resolve to the same V4L2 device: %s, %s", left, right)
+        return None, None
+    return devices
 
 
 class Camera:
@@ -141,9 +163,11 @@ class Camera:
         # только пока устройство не стримит.
         use_v4l2 = sys.platform.startswith("linux") and v4l2.available()
         applied = use_v4l2 and v4l2.apply_for_index(index)
-        for flag in _opencv_backend_flags():
-            cap = cv2.VideoCapture(index, flag)
+        flags = (cv2.CAP_V4L2,) if isinstance(index, str) else _opencv_backend_flags()
+        for flag in flags:
+            cap = None
             try:
+                cap = cv2.VideoCapture(index, flag)
                 if cap.isOpened():
 
                      # 1. Включаем MJPG (часто необходимо для высоких разрешений)
@@ -172,10 +196,11 @@ class Camera:
                     return True
             except Exception:
                 log.warning("OpenCV open failed (index=%s flag=%s)", index, flag)
-            try:
-                cap.release()
-            except Exception:
-                pass
+            if cap is not None:
+                try:
+                    cap.release()
+                except Exception:
+                    pass
         return False
 
     def read_opencv_controls(self):

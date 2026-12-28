@@ -49,7 +49,9 @@ def available() -> bool:
 
 
 def device_for_index(index) -> str | None:
-    """Индекс камеры OpenCV -> узел V4L2 (/dev/videoN)."""
+    """Возвращает путь V4L2 из индекса OpenCV или заданный путь устройства."""
+    if isinstance(index, str) and index.startswith("/"):
+        return index
     template = getattr(config, "V4L2_DEVICE_TEMPLATE", "/dev/video{index}")
     try:
         return template.format(index=int(index))
@@ -159,7 +161,8 @@ def set_controls(device: str, values: dict) -> tuple[bool, list[str]]:
 
 def controls_for_index(index) -> dict:
     """Значения для камеры: из GUI-файла, иначе из config.V4L2_CONTROLS."""
-    index = int(index)
+    if not isinstance(index, str) or not index.startswith("/"):
+        index = int(index)
     values = dict(getattr(config, "V4L2_CONTROLS", {}).get(index, {}))
     values.update(load_saved().get(str(index), {}))
     return values
@@ -189,7 +192,8 @@ def apply_for_index(index) -> bool:
 
 def apply_values(index, values: dict) -> tuple[bool, list[str]]:
     """Применяет значения из GUI: сразу на камеру + в config + в файл."""
-    index = int(index)
+    if not isinstance(index, str) or not index.startswith("/"):
+        index = int(index)
     device = device_for_index(index)
     ok, errors = set_controls(device, values) if device else (False, ["нет узла V4L2"])
     if ok:

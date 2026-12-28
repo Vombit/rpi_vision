@@ -17,7 +17,7 @@ class CaptureThread(QThread):
     settings_read = Signal(object, str, object)
     settings_applied = Signal(object, object, object, object, object)
 
-    def __init__(self, camera_index: int = 0, parent=None):
+    def __init__(self, camera_index: int | str = 0, parent=None):
         super().__init__(parent)
         self._camera_index = camera_index
         self._frame_lock = Lock()
@@ -65,9 +65,10 @@ class CaptureThread(QThread):
             started = time.perf_counter()
             try:
                 frame = cam.read()
-            except camera_module.CameraError:
+            except (camera_module.CameraError, cv2.error):
+                cam.close()
                 self.camera_error.emit(self)
-                break
+                return
             if frame is not None and frame.size:
                 with self._frame_lock:
                     notify = self._latest is None
