@@ -143,6 +143,10 @@ uv run main.py
 
 ### Две USB-камеры на Raspberry Pi
 
+Если `CAMERA_COUNT = 2` и `USB_CAMERA_DEVICES` пуст, Linux/OpenCV ищет
+USB-камеры по ссылкам видеозахвата в `/dev/v4l/by-path`. Чтобы закрепить
+каждый ракурс за своей панелью, задайте пути явно.
+
 Подключите обе камеры и выполните на Raspberry Pi:
 
 ```sh

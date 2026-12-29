@@ -3,6 +3,7 @@ import os
 import posixpath
 import sys
 import threading
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -423,6 +424,18 @@ def list_cameras(max_index: int = 24) -> list[int]:
         return []
 
     if sys.platform.startswith("linux"):
+        if config.CAMERA_COUNT > 1:
+            indices = []
+            for link in sorted(Path("/dev/v4l/by-path").glob("*usb*-video-index0")):
+                node = Path(os.path.realpath(link))
+                number = node.name.removeprefix("video")
+                if node.parent == Path("/dev") and number.isdecimal() and link.exists():
+                    index = int(number)
+                    if index not in indices:
+                        indices.append(index)
+            if indices:
+                log.info("Available USB cameras: %s (V4L2)", indices)
+                return indices
         log.info("Available cameras: [%s] (fixed)", config.CAMERA_INDEX)
         return [config.CAMERA_INDEX]
 

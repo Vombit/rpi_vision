@@ -129,7 +129,7 @@ class CameraPanel(QWidget):
 
         self.start_capture(self.camera_combo.currentData())
 
-    def _fill_combo(self, cameras):
+    def _fill_combo(self, cameras, reserved=None):
         current = self.camera_combo.currentData()
         self.camera_combo.clear()
         if self._fixed_camera:
@@ -141,19 +141,21 @@ class CameraPanel(QWidget):
         for index in cameras:
             self.camera_combo.addItem(f"Camera {index}", userData=index)
         wanted = current
-        if wanted is None or self.camera_combo.findData(wanted) < 0:
-            wanted = cameras[self.slot_index] if self.slot_index < len(cameras) else None
-        position = self.camera_combo.findData(wanted)
-        self.camera_combo.setCurrentIndex(position if position >= 0 else -1)
+        if reserved is None:
+            if wanted not in cameras:
+                wanted = cameras[self.slot_index] if self.slot_index < len(cameras) else None
+        elif wanted not in cameras or wanted in reserved:
+            wanted = next((index for index in cameras if index not in reserved), None)
+        self.camera_combo.setCurrentIndex(-1 if wanted is None else self.camera_combo.findData(wanted))
         self.settings_button.setEnabled(self.camera_combo.currentData() is not None)
 
-    def reload_cameras(self, cameras):
+    def reload_cameras(self, cameras, reserved=None):
         if (self._fixed_camera and self._capture_thread is not None
                 and cameras[self.slot_index] == self.camera_combo.currentData()
                 and self._capture_thread.isRunning()):
             return True
         self.stop_capture()
-        self._fill_combo(cameras)
+        self._fill_combo(cameras, reserved)
         if self.camera_combo.currentData() is None:
             self._on_camera_error()
             return False

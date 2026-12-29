@@ -265,8 +265,12 @@ class MainWindow(QMainWindow):
             for panel in self._panels:
                 panel.stop_capture()
             cameras = camera_module.list_cameras()
-            for panel in self._panels:
-                panel.reload_cameras(cameras)
+            selections = [panel.camera_combo.currentData() for panel in self._panels]
+            assigned = set()
+            for slot, panel in enumerate(self._panels):
+                reserved = assigned.union(selections[slot + 1:])
+                panel.reload_cameras(cameras, reserved)
+                assigned.add(panel.camera_combo.currentData())
         finally:
             self.refresh_button.setEnabled(True)
 
