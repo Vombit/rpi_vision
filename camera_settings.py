@@ -46,7 +46,7 @@ class CameraSettingsDialog(QDialog):
 
     def __init__(self, camera_index, device, applied_values, parent=None):
         super().__init__(parent)
-        self.camera_index = int(camera_index)
+        self.camera_index = camera_index
         self.device = device
         self._editors = {}
         self._config_values = dict(applied_values or {})
@@ -73,6 +73,7 @@ class CameraSettingsDialog(QDialog):
             controls = {}
         else:
             layout.addWidget(self._build_form(controls))
+        self._baseline = self.values()
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         self.apply_button = QPushButton(self.tr("Apply"))
@@ -178,6 +179,8 @@ class CameraSettingsDialog(QDialog):
     def values(self) -> dict:
         out = {}
         for name, editor in self._editors.items():
+            if not editor.isEnabled():
+                continue
             if isinstance(editor, QComboBox):
                 data = editor.currentData()
                 if data is not None:
@@ -205,14 +208,20 @@ class CameraSettingsDialog(QDialog):
     # ---------- apply ----------
 
     def _on_apply(self):
-        requested = self.values()
+        requested = {name: value for name, value in self.values().items()
+                     if value != self._baseline.get(name)}
         if not requested:
             self.accept()
             return
 
         try:
             self.applying.emit()
-            v4l2.apply_values(self.camera_index, requested)
+            ok, errors = v4l2.apply_values(self.camera_index, requested)
+            if not ok:
+                QMessageBox.warning(
+                    self, self.tr("Camera settings"),
+                    self.tr("Failed to apply settings: {}").format("\n".join(errors)))
+                return
         except Exception as exc:  # noqa: BLE001 — диалог не должен падать
             log.warning("v4l2 apply failed: %s", exc)
             QMessageBox.warning(

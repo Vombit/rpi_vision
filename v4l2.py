@@ -137,15 +137,15 @@ def list_controls(device: str) -> dict:
 
 
 def set_controls(device: str, values: dict) -> tuple[bool, list[str]]:
-    """Прописывает значения одной командой (порядок словаря = порядок применения).
-
-    Возвращает (успех, список ошибок). Ошибка по одному контролу не мешает
-    остальным: недоступные имена просто пропускаются с предупреждением.
-    """
+    """Применяет настройки одной командой, начиная с переключателей авторежимов."""
     if not values:
         return True, []
     args = ["-d", device]
-    for name, value in values.items():
+    auto_controls = {"auto_exposure", "exposure_auto", "white_balance_temperature_auto",
+                     "white_balance_automatic", "focus_auto", "focus_automatic_continuous",
+                     "autogain"}
+    for name in sorted(values, key=lambda control: control not in auto_controls):
+        value = values[name]
         args += ["-c", f"{name}={int(value)}"]
     try:
         _run(args)
@@ -197,10 +197,13 @@ def apply_values(index, values: dict) -> tuple[bool, list[str]]:
     device = device_for_index(index)
     ok, errors = set_controls(device, values) if device else (False, ["нет узла V4L2"])
     if ok:
-        config.V4L2_CONTROLS.setdefault(index, {}).update(values)
         saved = load_saved()
-        saved[str(index)] = dict(values)
-        save_saved(saved)
+        saved.setdefault(str(index), {}).update(values)
+        try:
+            save_saved(saved)
+        except OSError as exc:
+            return False, [str(exc)]
+        config.V4L2_CONTROLS.setdefault(index, {}).update(values)
     return ok, errors
 
 
@@ -216,9 +219,10 @@ def load_saved() -> dict:
 
 
 def save_saved(data: dict) -> None:
+    temporary = SETTINGS_PATH.with_suffix(".json.tmp")
     try:
-        SETTINGS_PATH.write_text(json.dumps(data, indent=2, sort_keys=True),
-                                 encoding="utf-8")
+        temporary.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        temporary.replace(SETTINGS_PATH)
         log.info("v4l2: настройки сохранены в %s", SETTINGS_PATH)
-    except OSError as exc:
-        log.warning("v4l2: не записан %s: %s", SETTINGS_PATH, exc)
+    finally:
+        temporary.unlink(missing_ok=True)

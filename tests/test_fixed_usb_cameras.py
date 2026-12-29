@@ -1,6 +1,8 @@
 import os
 import unittest
+from pathlib import Path
 from unittest.mock import patch
+from uuid import uuid4
 
 import cv2
 import numpy as np
@@ -112,3 +114,20 @@ class FixedUSBCameraTests(unittest.TestCase):
             self.assertEqual(v4l2.device_for_index(LEFT), LEFT)
             self.assertEqual(v4l2.controls_for_index(LEFT)["brightness"], 20)
             self.assertNotIn("brightness", v4l2.controls_for_index(RIGHT))
+
+    def test_saving_each_camera_preserves_other_saved_controls(self):
+        path = Path.cwd() / f".test-v4l2-{uuid4().hex}.json"
+        self.addCleanup(path.unlink, missing_ok=True)
+        with (
+            patch.object(v4l2, "SETTINGS_PATH", path),
+            patch.object(config, "V4L2_CONTROLS", {}),
+            patch.object(v4l2, "set_controls", return_value=(True, [])) as apply,
+        ):
+            self.assertTrue(v4l2.apply_values(LEFT, {"brightness": 20})[0])
+            self.assertTrue(v4l2.apply_values(RIGHT, {"brightness": 45})[0])
+            self.assertTrue(v4l2.apply_values(LEFT, {"gain": 4})[0])
+            self.assertEqual(v4l2.load_saved(), {
+                LEFT: {"brightness": 20, "gain": 4},
+                RIGHT: {"brightness": 45},
+            })
+            self.assertEqual([call.args[0] for call in apply.call_args_list], [LEFT, RIGHT, LEFT])
